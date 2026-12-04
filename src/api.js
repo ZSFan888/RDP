@@ -334,12 +334,14 @@ async function runnerCallback(db, settings, request, id) {
 
 export async function onRequest({ request, env, next }) {
   const url = new URL(request.url);
+  let stage = 'initialize';
   const isApi = url.pathname.startsWith('/api/');
   if (!isApi && url.pathname !== '/' && !/^\/admin\/?$/.test(url.pathname)) return next();
   try {
     if (!env.DB) throw new ApiError(503, '请在 Cloudflare Pages 绑定名为 DB 的 D1 数据库');
     const db = env.DB;
     const settings = await initialize(db);
+    stage = 'route';
     if (!isApi) return next();
     const path = url.pathname;
     const method = request.method;
@@ -387,7 +389,10 @@ export async function onRequest({ request, env, next }) {
       const repositories = await all(db, 'SELECT id, full_name AS name, account_id AS accountId, mode, configured, origin FROM repositories ORDER BY created_at');
       return json({ accounts, repositories });
     }
-    if (path === '/api/admin/accounts' && method === 'POST') return await addAccount(db, settings, await readJson(request));
+    if (path === '/api/admin/accounts' && method === 'POST') {
+      stage = 'github_account';
+      return await addAccount(db, settings, await readJson(request));
+    }
     if (path === '/api/admin/repositories' && method === 'POST') return await saveRepository(db, settings, url, await readJson(request));
     const repoId = path.match(/^\/api\/admin\/repositories\/(repo-\d+)$/)?.[1];
     if (repoId && method === 'POST') return await saveRepository(db, settings, url, await readJson(request), repoId);
@@ -402,7 +407,13 @@ export async function onRequest({ request, env, next }) {
   } catch (error) {
     if (error instanceof ApiError) return json({ error: error.message }, error.status);
     if (error instanceof GitHubError) return json({ error: `GitHub ${error.status} · ${error.message}` }, 502);
-    console.error('Windows Console request failed', error?.name ?? 'Error', error?.cause?.message ?? error?.message);
-    return json({ error: '请求失败，请稍后重试' }, 500);
+    const diagnosticId = crypto.randomUUID();
+    const code = error?.code ?? error?.cause?.code ?? null;
+    console.error('Windows Console request failed', diagnosticId, stage, error?.name ?? 'Error', code);
+    return json({
+      error: '请求失败',
+      diagnosticId,
+      diagnostic: { stage, type: error?.name ?? 'Error', code }
+    }, 500);
   }
 }

@@ -11,17 +11,25 @@ export class GitHubError extends Error {
 }
 
 export async function github(token, path, method = 'GET', body) {
-  const response = await fetch(`https://api.github.com${path}`, {
-    method, redirect: 'error', signal: AbortSignal.timeout(20000),
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2026-03-10',
-      'User-Agent': 'windows-console',
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-    },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
+  let response;
+  try {
+    response = await fetch(`https://api.github.com${path}`, {
+      method, redirect: 'error', signal: AbortSignal.timeout(20000),
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2026-03-10',
+        'User-Agent': 'rdp-console',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+      },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+  } catch (error) {
+    const code = error?.cause?.code ?? error?.code;
+    console.error('GitHub API request failed', error?.name ?? 'Error', code ?? 'no_error_code');
+    const reason = error?.name === 'TimeoutError' ? '连接超时' : '连接被拒绝';
+    throw new GitHubError(502, `Cloudflare 无法连接 GitHub API（${reason}${code ? ` · ${code}` : ''}）`);
+  }
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new GitHubError(response.status, typeof payload.message === 'string' ? payload.message.slice(0, 240) : '请求失败');

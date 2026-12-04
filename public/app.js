@@ -36,7 +36,13 @@ async function api(path, body) {
     })
   });
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error ?? `请求失败（${response.status}）`);
+  if (!response.ok || !result) {
+    const diagnostic = result?.diagnostic;
+    const reference = result?.diagnosticId ? `；诊断编号 ${result.diagnosticId}` : '';
+    const details = diagnostic ? `（${diagnostic.stage} · ${diagnostic.type}${diagnostic.code ? ` · ${diagnostic.code}` : ''}）` : '';
+    const message = typeof result?.error === 'string' ? result.error : `请求失败（${response.status}）`;
+    throw new Error(`${message}${details}${reference}`);
+  }
   return result;
 }
 
