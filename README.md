@@ -8,7 +8,7 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
 部署不需要命令行、Cloudflare API Token、手填环境变量或 SQL。唯一需要在 Cloudflare 配置的应用资源是一个 D1 绑定。GitHub Token 与 Tailscale 密钥在部署后的 `/admin/` 配置。
 
-**区分两个仓库：**Cloudflare 连接的是公开的 **RDP 源码仓库**；在 `/admin/` 添加或创建的是**私有工作流运行仓库**。两者可以用不同的 GitHub 账号，但不要把原有 Actions 仓库选作 Pages 的源码仓库。
+**区分两个仓库：**Cloudflare 连接的是公开的 **RDP 源码仓库**；在 `/admin/` 手动导入并配置的是**私有工作流运行仓库**。两者可以使用不同的 GitHub 账号。
 
 ### 1. 创建 D1 数据库
 
@@ -52,19 +52,20 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
 1. 在 **Deployments** 找到生产站点的 `*.pages.dev` 地址，先打开首页 `/`。第一次访问会建立表，随后页面应出现「请先初始化后台」。若要使用自定义域名，先在 Pages 项目下的 **Custom domains → Set up a custom domain** 完成配置，再用最终 HTTPS 域名访问后台。
 2. 打开 `/admin/`，设置后台密码。如果确实不需要密码，留空提交后再确认一次。**无密码模式下，任何能访问站点的人都能操作后台和首页。** 公开站点应在部署后立即初始化，建议设置密码。
-3. 看到「GitHub 账号」「添加运行仓库」「后台访问」后，初始化即完成。刷新页面应保留设置；也可以访问 `/api/status`，检查 JSON 中的 `initialized` 是否为 `true`。使用同一个 D1 重新部署会保留已有配置。
+3. 看到「添加私有运行仓库」和「后台访问」后，初始化即完成。刷新页面应保留设置；也可以访问 `/api/status`，检查 JSON 中的 `initialized` 是否为 `true`。使用同一个 D1 重新部署会保留已有配置。
 
 参考：[Pages 自定义域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)。
 
 ## 配置与使用
 
-1. 在 `/admin/` 添加 GitHub 个人访问令牌。可以添加多个独立账号，再为每个账号配置各自的私有仓库。为同一账号重新提交令牌可更新凭据。
-2. 选择已有私有仓库（`owner/repo`），或填写名称创建私有仓库。控制台会在默认分支写入 `.github/workflows/cloud-pc.yml`。仓库需要启用 Actions 且允许提交工作流。更新配置时，已完成配置的仓库可以直接重新保存。创建或添加成功但配置中断时，可以从后台仓库列表重试。
-3. 选择 Tailscale 授权方式。选「在浏览器中授权」时，在首页打开授权链接并登录目标 Tailscale 网络。如果网络开启设备审批，还要在 Tailscale 管理界面批准设备。选「使用设备授权密钥」时，填写 `tskey-auth-` 开头的设备密钥。后台将其写入仓库级 Actions Secret，密钥有效且已预授权时会直接连入。需要反复启动时，应使用可重复使用的密钥。设备密钥可以和仓库分别更新。
-4. 回到首页点击「创建云电脑」。状态变为「可连接」后，复制 IP、用户名和密码，通过已连入同一 Tailscale 网络的设备连接远程桌面。Tailscale 的访问策略需要允许该连接。
-5. 点击「关闭此电脑」可取消与该电脑绑定的 Actions 运行。工作流结束后，连接信息会从控制台移除。runner 是临时环境，文件和安装的软件不会保留到下一次运行。
+1. 在 `/admin/` 打开 GitHub 的 **Import a repository**，将公开主仓库 `https://github.com/ZSFan888/RDP` 复制到自己的账号。把复制出的仓库设为私有，确认 GitHub Actions 已启用；不要勾选重命名工作流所需的文件结构。
+2. 在「添加私有运行仓库」里粘贴 `https://github.com/用户名/仓库名`，或分别填写仓库所有者、仓库名和 GitHub Token。粘贴地址会自动填入用户名和仓库名。Token 必须能访问该私有仓库并写入 Actions Secret、工作流文件；经典 PAT 需要 `repo` 和 `workflow` 权限。控制台会用该 Token 查询仓库所有权，写入 `.github/workflows/cloud-pc.yml` 和仓库 Secret，并加密保存 Token。每个仓库可以使用不同的账号与 Token。
+3. 仓库配置成功后，如果要更换授权方式或 Token，可以在该仓库的设置表单中更新并保存。更新后端无需重新复制仓库。
+4. 选择 Tailscale 授权方式。选「在浏览器中授权」时，在首页打开授权链接并登录目标 Tailscale 网络。如果网络开启设备审批，还要在 Tailscale 管理界面批准设备。选「使用设备授权密钥」时，填写 `tskey-auth-` 开头的设备密钥。后台将其写入仓库级 Actions Secret，密钥有效且已预授权时会直接连入。需要反复启动时，应使用可重复使用的密钥。
+5. 回到首页点击「创建云电脑」。状态变为「可连接」后，复制 IP、用户名和密码，通过已连入同一 Tailscale 网络的设备连接远程桌面。Tailscale 的访问策略需要允许该连接。
+6. 点击「关闭此电脑」可取消与该电脑绑定的 Actions 运行。工作流结束后，连接信息会从控制台移除。runner 是临时环境，文件和安装的软件不会保留到下一次运行。
 
-经典 PAT 需要 `repo` 和 `workflow` 权限。现有私有仓库也可以使用限定到该仓库的细粒度 PAT，按配置操作授予 Actions、Contents、Workflows 和 Secrets 的写入权限。创建新仓库还需要相应的 Administration 写入权限和新仓库访问范围。组织仓库可能另有审批或 SSO 要求。
+经典 PAT 需要 `repo` 和 `workflow` 权限。也可以使用限定到目标私有仓库的细粒度 PAT，授予 Metadata 只读、Actions、Contents、Workflows 和 Secrets 的写入权限。由于用户会手动导入私有仓库，不需要授予创建仓库的 Administration 权限。组织仓库可能另有审批或 SSO 要求。
 
 授权链接、连接信息通过 GitHub Actions 的 OIDC 身份验证后回传。前端在页面可见时自动刷新，授权结束后切回页面即可。工作流模板使用 `windows-latest` 和 Tailscale 当前稳定版，并将 job 超时设置为 360 分钟。
 
@@ -74,15 +75,14 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
 | 现象 | 要检查的地方 |
 | --- | --- |
-| Cloudflare 列表找不到源码仓库 | 确认 GitHub 应用能访问 RDP 源码仓库，且源码已经推送到 `main`；如果仓库属于组织，确认组织允许安装。 |
+| Cloudflare 列表找不到源码仓库 | 确认 GitHub 应用能访问 RDP 主仓库，且源码已经推送到 `main`；如果仓库属于组织，确认组织允许安装。 |
 | 构建找不到 `runner-template.generated.js` | 检查构建命令是否为 `npm run build`，项目根是否包含 `package.json` 和 `functions/`。生成文件不需要提交。 |
 | 首页提示请绑定 `DB` 或返回 `503` | 检查 D1 绑定名称、Production 环境和数据库是否正确，保存后重新部署，再访问生产地址。 |
 | 绑定数据库后看起来像新安装 | 检查是否访问了预览地址，或是否换成了另一个 D1。不要删除旧库来排查。 |
-| GitHub 返回 `403` 或 `404` | 确认 Token 未过期、能访问目标私有仓库，有提交工作流和管理 Actions 的所需权限。组织账号还要检查 SSO 和仓库规则。 |
-| 添加 GitHub 账号提示 Cloudflare 无法连接 GitHub API | 先不重复提交 Token。检查 Pages 是否能向 GitHub API 发起 HTTPS 请求，稍后重试；确认 Cloudflare WAF、Zero Trust、出站代理规则没有拦截请求。页面只显示失败阶段、错误类型和编号，不会显示 Token。 |
-| 添加 GitHub 账号返回 `401` | 重新确认 Token 属于 GitHub.com，已在 GitHub Token 页面创建并启用，未过期，而且粘贴完整。不得在聊天中发送 Token。 |
-| 添加 GitHub 账号返回 `403` | 检查 Token 权限、组织 SSO 和组织的访问策略。 |
-| 添加 GitHub 账号返回 `502` | 网页会显示安全的错误详情。`github_profile` 表示 GitHub API 验证阶段。 |
+| GitHub 返回 `403` 或 `404` | 检查仓库所有者、仓库名和 Token。确认 Token 能访问目标私有仓库、写入工作流与 Secret；组织账号还要检查 SSO 和仓库规则。 |
+| 仓库验证返回 `401` | 重新确认 Token 属于 GitHub.com，已启用、未过期并拥有目标私有仓库的访问权限。不得在聊天中发送 Token。 |
+| 仓库验证返回 `403` | 检查 Token 权限、组织 SSO、Actions 写入权限和组织访问策略。 |
+| 仓库验证返回 `502` | 检查仓库所有者、仓库名称，以及 Token 是否能读取并更新该仓库。 |
 | 添加账号提示无法写入 D1 | 检查 Pages 项目 **Settings → Bindings → Production** 的 `DB` 是否为有效 D1 数据库，然后重新部署。 |
 | 已配置仓库没有出现在首页 | 确认仓库状态显示「工作流已配置」，且首页和后台使用同一个生产 HTTPS 域名。更换域名后，在新域名的后台重新保存仓库。 |
 | 回传状态没有更新 | 确认正在使用工作流记录里的同一个 HTTPS 域名，且 `/api/runner/…` 不会被登录页、验证码或跳转规则拦截。 |

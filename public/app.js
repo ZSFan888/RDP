@@ -163,54 +163,58 @@ function passwordSettings(protectedMode) {
 }
 
 async function renderAdmin(status, focus) {
-  const { accounts, repositories } = await api('/admin/config');
-  const accountForm = element('form', {},
-    field('GitHub 个人访问令牌', element('input', { name: 'token', type: 'password', autocomplete: 'off', required: true })),
-    element('div', { className: 'actions' }, button('保存账号', 'primary', 'submit')));
-  submit(accountForm, async values => {
-    const account = await api('/admin/accounts', values);
-    await renderAdmin(status, true);
-    announce(`已保存 GitHub 账号 ${account.login}`);
+  const { repositories } = await api('/admin/config');
+  const introduction = element('div', { className: 'setup-instructions' },
+    element('h3', { text: '先复制主仓库' }),
+    element('ol', { className: 'setup-steps' },
+      element('li', {}, '打开 GitHub 的 ', link('Import a repository', 'https://github.com/new/import', '', true), ' 页面。'),
+      element('li', {}, '填入以下公开仓库地址并导入： ', link('https://github.com/ZSFan888/RDP', 'https://github.com/ZSFan888/RDP', '', true)),
+      element('li', { text: '将复制出的仓库设为私有，并确保 GitHub Actions 已启用。' }),
+      element('li', { text: '填写复制仓库的所有者、名称及拥有该私有仓库权限的 Token。' })));
+  const repoLink = element('input', { name: 'repositoryLink', type: 'text', inputmode: 'url', autocomplete: 'url',
+    placeholder: 'https://github.com/owner/repository', spellcheck: 'false' });
+  const owner = element('input', { name: 'owner', autocomplete: 'username', required: true, spellcheck: 'false' });
+  const repoName = element('input', { name: 'name', autocomplete: 'off', required: true, spellcheck: 'false' });
+  const gitToken = element('input', { name: 'token', type: 'password', autocomplete: 'new-password', required: true });
+  repoLink.addEventListener('input', () => {
+    if (!repoLink.value) return;
+    try {
+      const input = repoLink.value.trim();
+      const address = input.includes('://') ? new URL(input) : new URL(`https://${input}`);
+      const parts = address.pathname.replace(/\.git$/i, '').split('/').filter(Boolean);
+      if (address.protocol !== 'https:' || address.hostname.toLowerCase() !== 'github.com' || address.search || address.hash ||
+          parts.length !== 2 || !/^[A-Za-z0-9-]{1,39}$/.test(parts[0]) || !/^[A-Za-z0-9_.-]{1,100}$/.test(parts[1])) return;
+      [owner.value, repoName.value] = parts;
+    } catch {}
   });
-  const accountPanel = panel('GitHub 账号',
-    element('p', { className: 'muted', text: '可以添加多个账号。重新提交同一账号的 Token 会更新原配置。' }),
-    ...(accounts.length ? [element('ul', { className: 'account-list' },
-      ...accounts.map(account => element('li', { text: account.login })))] : []), accountForm);
-
-  const repositoryPanel = panel('添加运行仓库');
-  if (!accounts.length) {
-    repositoryPanel.append(element('p', { className: 'muted', text: '先保存一个 GitHub 账号。' }));
-  } else {
-    const operation = select('operation', [['existing', '添加现有私有仓库'], ['create', '新建私有仓库']]);
-    const repositoryName = element('span', { text: '仓库（owner/repo）' });
-    operation.addEventListener('change', () => {
-      repositoryName.textContent = operation.value === 'create' ? '新仓库名称' : '仓库（owner/repo）';
-    });
-    const repositoryForm = element('form', {},
-      field('GitHub 账号', select('accountId', accounts.map(account => [account.id, account.login]))),
-      field('仓库来源', operation),
-      field(repositoryName, element('input', { name: 'name', required: true, autocomplete: 'off', spellcheck: 'false' })),
-      ...modeForm(null), element('div', { className: 'actions' }, button('配置仓库', 'primary', 'submit')));
-    submit(repositoryForm, async values => {
-      try {
-        const repository = await api('/admin/repositories', values);
-        await renderAdmin(status, true);
-        announce(`已配置 ${repository.name}`);
-      } catch (error) {
-        const updated = await api('/admin/config').catch(() => null);
-        const added = updated?.repositories.some(repository => !repositories.some(previous => previous.id === repository.id));
-        if (added) await renderAdmin(status, true);
-        throw error;
-      }
-    });
-    repositoryPanel.append(repositoryForm);
-  }
+  const tokenHelp = element('p', { className: 'help', text: 'Token 必须能访问此私有仓库、写入 Actions Secret 和工作流文件。经典 Personal Access Token 需 repo 和 workflow 权限。Token 加密后保存在 D1，不会回显。' });
+  const repositoryForm = element('form', {},
+    field('粘贴 GitHub 仓库链接（可选）', repoLink),
+    field('仓库所有者／GitHub 用户名', owner),
+    field('仓库名称', repoName),
+    element('div', {}, field('GitHub Token', gitToken), tokenHelp),
+    ...modeForm(null),
+    element('div', { className: 'actions' }, button('验证并配置仓库', 'primary', 'submit')));
+  submit(repositoryForm, async values => {
+    const repository = await api('/admin/repositories', values);
+    await renderAdmin(status, true);
+    announce(`已配置 ${repository.name}`);
+  });
+  const repositoryPanel = panel('添加私有运行仓库', introduction, repositoryForm);
 
   const repositoryCards = repositories.map(repository => {
     const section = panel(repository.name,
       element('p', { className: 'muted', text: !repository.configured ? '配置未完成，请检查 Token 权限后重新保存。' :
         repository.origin !== location.origin ? '回传地址不同，请在当前网址重新保存。' : '工作流已配置。' }));
-    const form = element('form', {}, ...modeForm(repository),
+    const [ownerField, nameField, tokenField] = repository.full_name.split('/');
+    const savedOwner = element('input', { name: 'owner', autocomplete: 'username', required: true, readonly: true, value: ownerField });
+    const savedName = element('input', { name: 'name', autocomplete: 'off', required: true, readonly: true, value: nameField });
+    const savedToken = element('input', { name: 'token', type: 'password', autocomplete: 'new-password',
+      placeholder: '留空保留已加密的 Token' });
+    const form = element('form', {},
+      field('仓库所有者', savedOwner), field('仓库名称', savedName), field('更新 GitHub Token（可选）', savedToken),
+      element('p', { className: 'help', text: '留空保留当前 Token；输入新 Token 可更换访问凭据。' }),
+      ...modeForm(repository),
       element('div', { className: 'actions' }, button('保存仓库设置', '', 'submit'),
         link('打开 GitHub 仓库', `https://github.com/${repository.name}`, 'button', true)));
     submit(form, async values => {
@@ -221,8 +225,7 @@ async function renderAdmin(status, focus) {
     section.append(form);
     return section;
   });
-  const grid = element('div', { className: 'admin-grid' }, accountPanel, repositoryPanel);
-  content.replaceChildren(grid, ...(repositoryCards.length ? [element('div', { className: 'section admin-grid' }, ...repositoryCards)] : []),
+  content.replaceChildren(repositoryPanel, ...(repositoryCards.length ? [element('div', { className: 'section admin-grid' }, ...repositoryCards)] : []),
     element('div', { className: 'section narrow' }, passwordSettings(status.protected)));
   if (focus) focusContent();
 }

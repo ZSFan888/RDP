@@ -85,6 +85,12 @@ button:disabled { opacity: .58; cursor: wait; }
 .credential code { font: .875rem "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: all; display: block; margin-bottom: 7px; }
 .account-list { list-style: none; padding: 0; margin: 12px 0 0; }
 .account-list li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.setup-steps { display: grid; gap: 7px; padding-left: 23px; margin: 12px 0 0; color: var(--muted); font-size: .9rem; line-height: 1.55; }
+.setup-steps li { padding-left: 2px; overflow-wrap: anywhere; }
+.setup-steps code { word-break: break-all; }
+.setup-instructions { padding: 12px 14px; background: #f3f6fa; border-radius: 8px; }
+.setup-instructions h3 { font-size: .95rem; }
+input[readonly] { color: var(--muted); background: #f3f6fa; }
 dialog { color: inherit; width: min(calc(100% - 28px), 440px); border: 1px solid var(--line); }
 dialog::backdrop { background: #13284e66; }
 

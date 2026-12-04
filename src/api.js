@@ -90,80 +90,62 @@ async function accountToken(db, settings, id) {
   return decrypt(settings.data_key, account.token, `account:${account.id}`);
 }
 
-async function addAccount(db, settings, body) {
-  let stage = 'validate';
-  try {
-    const token = string(body.token, 'GitHub Token', 1024);
-    stage = 'github_profile';
-    const profile = await github(token, '/user');
-    if (!Number.isSafeInteger(profile.id) || typeof profile.login !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(profile.login)) {
-      throw new ApiError(502, 'GitHub 返回的账号信息无效');
-    }
-    const githubId = String(profile.id);
-    const id = `gh-${githubId}`;
-    stage = 'encrypt_token';
-    const locked = await encrypt(settings.data_key, token, `account:${id}`);
-    stage = 'save_account';
-    await db.prepare(`INSERT INTO accounts (id, github_id, login, token) VALUES (?, ?, ?, ?)
-      ON CONFLICT(github_id) DO UPDATE SET login = excluded.login, token = excluded.token`).bind(id, githubId, profile.login, locked).run();
-    return json({ id, login: profile.login }, 201);
-  } catch (error) {
-    if (error instanceof ApiError || error instanceof GitHubError) throw error;
-    console.error('GitHub account save failed', stage, error?.name ?? 'Error', error?.message ?? 'unknown error');
-    if (stage === 'save_account') return json({ error: 'GitHub 账号已验证，但无法写入 D1。请确认当前 Pages 生产部署已绑定可写入的 DB 数据库。' }, 503);
-    if (stage === 'encrypt_token') return json({ error: 'GitHub 账号已验证，但加密保存失败。请在 Cloudflare 中重新部署 Pages Functions。' }, 500);
-    return json({ error: '保存 GitHub 账号失败，请查看 Cloudflare Workers & Pages 的实时日志中的阶段信息。' }, 502);
-  }
-}
-
 async function saveRepository(db, settings, url, body, existingId) {
   const mode = body.mode;
   if (!['browser', 'key'].includes(mode)) throw new ApiError(400, '请选择 Tailscale 授权方式');
   const tailKey = body.tailKey ? string(body.tailKey, 'Tailscale 设备授权密钥', 1024) : null;
   if (tailKey && !tailKey.startsWith('tskey-auth-')) throw new ApiError(400, '请填写以 tskey-auth- 开头的设备授权密钥');
-
   let repository;
+  let owner;
+  let name;
   let token;
   if (existingId) {
     repository = await db.prepare('SELECT * FROM repositories WHERE id = ?').bind(existingId).first();
     if (!repository) throw new ApiError(404, '找不到仓库');
-    token = await accountToken(db, settings, repository.account_id);
-    const current = await github(token, repoPath(repository.full_name));
-    if (String(current.id) !== repository.github_id || !current.private) throw new ApiError(409, '仓库已变更或不再是私有仓库');
-    repository.branch = current.default_branch;
+    const parts = repository.full_name.split('/');
+    owner = parts[0];
+    name = parts[1];
+    token = body.token ? string(body.token, 'GitHub Token', 1024) : await accountToken(db, settings, repository.account_id);
   } else {
-    const account = string(body.accountId, 'GitHub 账号');
-    const name = string(body.name, '仓库名');
-    const create = body.operation === 'create';
-    if (!create && body.operation !== 'existing') throw new ApiError(400, '请选择仓库来源');
-    if (!(create ? /^[\w.-]{1,100}$/ : /^[\w.-]{1,100}\/[\w.-]{1,100}$/).test(name) || name.split('/').some(part => part === '.' || part === '..')) {
-      throw new ApiError(400, create ? '仓库名只能包含字母、数字、短横线、下划线和点' : '请使用 owner/repo 格式填写仓库');
-    }
-    if (mode === 'key' && !tailKey) throw new ApiError(400, '请填写 Tailscale 设备授权密钥');
-    token = await accountToken(db, settings, account);
-    const remote = create ? await github(token, '/user/repos', 'POST', { name, private: true, auto_init: true }) :
-      await github(token, repoPath(name));
-    if (!remote.private) throw new ApiError(400, '请选择私有 GitHub 仓库');
-    const id = `repo-${remote.id}`;
-    const inserted = await db.prepare(`INSERT OR IGNORE INTO repositories (id, github_id, account_id, full_name, branch, origin, mode)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, String(remote.id), account, remote.full_name, remote.default_branch, url.origin, mode).run();
-    if (!inserted.meta.changes) throw new ApiError(409, '此仓库已添加，请从列表更新');
-    repository = await db.prepare('SELECT * FROM repositories WHERE id = ?').bind(id).first();
+    owner = string(body.owner, '仓库所有者', 39);
+    name = string(body.name, '仓库名称', 100);
+    token = string(body.token, 'GitHub Token', 1024);
   }
-
-  if (mode === 'key' && !tailKey) {
-    try {
-      await github(token, `${repoPath(repository.full_name)}/actions/secrets/CLOUD_PC_TAILSCALE_AUTH_KEY`);
-    } catch (error) {
-      if (error instanceof GitHubError && error.status === 404) throw new ApiError(400, '请填写 Tailscale 设备授权密钥');
-      throw error;
-    }
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || owner.startsWith('-') || owner.endsWith('-')) {
+    throw new ApiError(400, 'GitHub 仓库所有者名称格式无效');
   }
+  if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name) || name === '.' || name === '..') {
+    throw new ApiError(400, 'GitHub 仓库名称格式无效');
+  }
+  if (mode === 'key' && !tailKey && !existingId) {
+    throw new ApiError(400, '请填写 Tailscale 设备授权密钥');
+  }
+  const remote = await github(token, repoPath(`${owner}/${name}`));
+  if (!remote.private) throw new ApiError(400, '请先将复制后的仓库设为私有');
+  if (remote.owner?.login?.toLowerCase() !== owner.toLowerCase() || !Number.isSafeInteger(remote.owner?.id)) {
+    throw new ApiError(400, '仓库所有者名称与该仓库不匹配');
+  }
+  if (typeof remote.default_branch !== 'string' || typeof remote.full_name !== 'string') {
+    throw new GitHubError(502, 'GitHub 返回的仓库信息无效');
+  }
+  const accountId = `gh-${remote.owner.id}`;
+  const githubId = String(remote.owner.id);
+  const accountName = remote.owner.login;
+  const locked = await encrypt(settings.data_key, token, `account:${accountId}`);
+  await db.prepare(`INSERT INTO accounts (id, github_id, login, token) VALUES (?, ?, ?, ?)
+    ON CONFLICT(github_id) DO UPDATE SET id = excluded.id, login = excluded.login, token = excluded.token`)
+    .bind(accountId, githubId, accountName, locked).run();
+  const id = `repo-${remote.id}`;
+  await db.prepare(`INSERT INTO repositories (id, github_id, account_id, full_name, branch, origin, mode, configured)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+    ON CONFLICT(github_id) DO UPDATE SET account_id = excluded.account_id, full_name = excluded.full_name,
+      branch = excluded.branch, origin = excluded.origin, mode = excluded.mode, configured = 0`)
+    .bind(id, String(remote.id), accountId, remote.full_name, remote.default_branch, url.origin, mode).run();
+  repository = await db.prepare('SELECT * FROM repositories WHERE github_id = ?').bind(String(remote.id)).first();
   await publish(token, repository, url.origin, mode, mode === 'key' ? tailKey : null);
   await db.prepare('UPDATE repositories SET branch = ?, origin = ?, mode = ?, configured = 1 WHERE id = ?')
     .bind(repository.branch, url.origin, mode, repository.id).run();
-  return json({ id: repository.id, name: repository.full_name }, existingId ? 200 : 201);
+  return json({ id: repository.id, name: repository.full_name, account: accountName }, existingId ? 200 : 201);
 }
 
 async function loadMachine(db, id) {
@@ -386,12 +368,8 @@ export async function onRequest({ request, env, next }) {
     }
     if (path === '/api/admin/config' && method === 'GET') {
       const accounts = await all(db, 'SELECT id, login FROM accounts ORDER BY created_at');
-      const repositories = await all(db, 'SELECT id, full_name AS name, account_id AS accountId, mode, configured, origin FROM repositories ORDER BY created_at');
+      const repositories = await all(db, 'SELECT id, full_name AS name, full_name, account_id AS accountId, mode, configured, origin FROM repositories ORDER BY created_at');
       return json({ accounts, repositories });
-    }
-    if (path === '/api/admin/accounts' && method === 'POST') {
-      stage = 'github_account';
-      return await addAccount(db, settings, await readJson(request));
     }
     if (path === '/api/admin/repositories' && method === 'POST') return await saveRepository(db, settings, url, await readJson(request));
     const repoId = path.match(/^\/api\/admin\/repositories\/(repo-\d+)$/)?.[1];
