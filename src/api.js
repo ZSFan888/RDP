@@ -91,14 +91,29 @@ async function accountToken(db, settings, id) {
 }
 
 async function addAccount(db, settings, body) {
-  const token = string(body.token, 'GitHub Token', 1024);
-  const profile = await github(token, '/user');
-  const githubId = String(profile.id);
-  const id = `gh-${githubId}`;
-  const locked = await encrypt(settings.data_key, token, `account:${id}`);
-  await db.prepare(`INSERT INTO accounts (id, github_id, login, token) VALUES (?, ?, ?, ?)
-    ON CONFLICT(github_id) DO UPDATE SET login = excluded.login, token = excluded.token`).bind(id, githubId, profile.login, locked).run();
-  return json({ id, login: profile.login }, 201);
+  let stage = 'validate';
+  try {
+    const token = string(body.token, 'GitHub Token', 1024);
+    stage = 'github_profile';
+    const profile = await github(token, '/user');
+    if (!Number.isSafeInteger(profile.id) || typeof profile.login !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(profile.login)) {
+      throw new ApiError(502, 'GitHub 返回的账号信息无效');
+    }
+    const githubId = String(profile.id);
+    const id = `gh-${githubId}`;
+    stage = 'encrypt_token';
+    const locked = await encrypt(settings.data_key, token, `account:${id}`);
+    stage = 'save_account';
+    await db.prepare(`INSERT INTO accounts (id, github_id, login, token) VALUES (?, ?, ?, ?)
+      ON CONFLICT(github_id) DO UPDATE SET login = excluded.login, token = excluded.token`).bind(id, githubId, profile.login, locked).run();
+    return json({ id, login: profile.login }, 201);
+  } catch (error) {
+    if (error instanceof ApiError || error instanceof GitHubError) throw error;
+    console.error('GitHub account save failed', stage, error?.name ?? 'Error', error?.message ?? 'unknown error');
+    if (stage === 'save_account') return json({ error: 'GitHub 账号已验证，但无法写入 D1。请确认当前 Pages 生产部署已绑定可写入的 DB 数据库。' }, 503);
+    if (stage === 'encrypt_token') return json({ error: 'GitHub 账号已验证，但加密保存失败。请在 Cloudflare 中重新部署 Pages Functions。' }, 500);
+    return json({ error: '保存 GitHub 账号失败，请查看 Cloudflare Workers & Pages 的实时日志中的阶段信息。' }, 502);
+  }
 }
 
 async function saveRepository(db, settings, url, body, existingId) {
