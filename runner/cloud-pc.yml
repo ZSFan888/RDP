@@ -1,0 +1,137 @@
+name: Windows Console
+run-name: Cloud PC ${{ inputs.machine_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      machine_id:
+        description: Windows Console request ID
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+
+env:
+  CLOUD_PC_ORIGIN: ""
+  CLOUD_PC_MODE: "browser"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Prepare and run Windows desktop
+        shell: pwsh
+        env:
+          MACHINE_ID: ${{ inputs.machine_id }}
+          TAILSCALE_AUTH_KEY: ${{ secrets.CLOUD_PC_TAILSCALE_AUTH_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:MACHINE_ID -notmatch '^[0-9a-f-]{36}$' -or $env:CLOUD_PC_ORIGIN -notmatch '^https://') {
+            throw 'Configure this workflow from the Windows Console admin page.'
+          }
+          $endpoint = "$env:CLOUD_PC_ORIGIN/api/runner/$env:MACHINE_ID"
+
+          function Send-Status([hashtable]$Body) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                $audience = [Uri]::EscapeDataString($endpoint)
+                $identity = Invoke-RestMethod -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" `
+                  -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } -TimeoutSec 15
+                return Invoke-RestMethod -Uri $endpoint -Method Post -MaximumRedirection 0 -TimeoutSec 15 `
+                  -Headers @{ Authorization = "Bearer $($identity.value)" } -ContentType 'application/json' `
+                  -Body (ConvertTo-Json -InputObject $Body -Compress)
+              } catch {
+                if ($attempt -eq 3) { throw 'Cannot report status to Windows Console.' }
+                Start-Sleep -Seconds 3
+              }
+            }
+          }
+
+          $failure = 'install_failed'
+          $up = $null
+          try {
+            if ((Send-Status @{ state = 'starting'; detail = 'installing' }).stopping) { return }
+            $installer = Join-Path $env:RUNNER_TEMP 'tailscale-amd64.msi'
+            Invoke-WebRequest -Uri 'https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi' `
+              -OutFile $installer -TimeoutSec 180
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)CN=Tailscale Inc\.?(?:,|$)') {
+              throw 'The Tailscale installer signature could not be verified.'
+            }
+            $install = Start-Process msiexec.exe -ArgumentList '/i', "`"$installer`"", '/quiet', '/norestart' -Wait -PassThru
+            if ($install.ExitCode -notin 0, 3010) { throw "Tailscale MSI failed with code $($install.ExitCode)." }
+            $tailscale = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
+            & $tailscale version
+
+            $failure = 'connection_failed'
+            if ((Send-Status @{ state = 'starting'; detail = 'connecting' }).stopping) { return }
+            $arguments = @('up', "--hostname=gh-runner-$env:GITHUB_RUN_ID", '--unattended', '--timeout=15m')
+            if ($env:CLOUD_PC_MODE -eq 'key') {
+              if ($env:TAILSCALE_AUTH_KEY -notmatch '^tskey-auth-[A-Za-z0-9_-]+$') { throw 'Set the Tailscale auth key from the admin page.' }
+              $keyFile = Join-Path $env:RUNNER_TEMP 'cloud-pc-tail-key'
+              Set-Content -LiteralPath $keyFile -Value $env:TAILSCALE_AUTH_KEY -Encoding utf8 -NoNewline
+              $arguments += "--auth-key=file:`"$keyFile`""
+            }
+            $up = Start-Process -FilePath $tailscale -ArgumentList $arguments -PassThru -NoNewWindow `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'cloud-pc-ts-out') `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'cloud-pc-ts-error')
+
+            $deadline = [DateTime]::UtcNow.AddMinutes(15)
+            $lastAuthorization = ''
+            $ip = $null
+            while ([DateTime]::UtcNow -lt $deadline) {
+              $statusOutput = & $tailscale status --json 2>$null
+              if ($statusOutput) {
+                $status = ($statusOutput -join "`n") | ConvertFrom-Json
+                if ($status.BackendState -eq 'Running') {
+                  $ip = $status.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
+                  if ($ip) { break }
+                }
+                $authorization = if ($status.BackendState -eq 'NeedsMachineAuth') { 'approval' } elseif ($status.AuthURL) { $status.AuthURL } else { '' }
+                if ($authorization -and $authorization -ne $lastAuthorization) {
+                  $progress = if ($authorization -eq 'approval') {
+                    @{ state = 'authorizing'; detail = 'approval' }
+                  } else {
+                    @{ state = 'authorizing'; url = $authorization }
+                  }
+                  if ((Send-Status $progress).stopping) { return }
+                  $lastAuthorization = $authorization
+                }
+              }
+              if ($up.HasExited -and $up.ExitCode -ne 0) { break }
+              Start-Sleep -Seconds 3
+            }
+            if (!$ip) { throw 'Tailscale did not assign an IPv4 address.' }
+
+            $failure = 'rdp_failed'
+            $tsInterface = Get-NetIPAddress -AddressFamily IPv4 -IPAddress $ip -ErrorAction Stop | Select-Object -First 1
+            $terminal = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
+            Set-ItemProperty -Path $terminal -Name fDenyTSConnections -Value 0
+            Set-ItemProperty -Path "$terminal\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1
+            Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-*' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
+            New-NetFirewallRule -Name 'CloudPC-Tailscale-RDP' -DisplayName 'Windows Console RDP (Tailscale)' `
+              -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3389 -Profile Any `
+              -InterfaceAlias $tsInterface.InterfaceAlias -LocalAddress $ip -RemoteAddress '100.64.0.0/10' | Out-Null
+
+            $password = 'Aa7!' + [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(18))
+            Write-Host "::add-mask::$password"
+            $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+            New-LocalUser -Name 'RDP' -Password $securePassword -AccountNeverExpires | Out-Null
+            Add-LocalGroupMember -SID 'S-1-5-32-544' -Member "$env:COMPUTERNAME\RDP"
+            Add-LocalGroupMember -SID 'S-1-5-32-555' -Member "$env:COMPUTERNAME\RDP"
+            Start-Service -Name TermService
+            if (!(Test-NetConnection -ComputerName $ip -Port 3389 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+              throw 'Remote Desktop is not listening.'
+            }
+            if ((Send-Status @{ state = 'ready'; ip = $ip; username = 'RDP'; password = $password }).stopping) { return }
+            Write-Host 'Windows desktop is ready. Open Windows Console for connection details.'
+            while ($true) { Start-Sleep -Seconds 25 }
+          } catch {
+            try { Send-Status @{ state = 'failed'; detail = $failure } | Out-Null } catch {}
+            throw ('Windows Console failed during stage: ' + $failure)
+          } finally {
+            if ($up -and !$up.HasExited) { Stop-Process -Id $up.Id -ErrorAction SilentlyContinue }
+            if ($keyFile) { Remove-Item -LiteralPath $keyFile -Force -ErrorAction SilentlyContinue }
+          }

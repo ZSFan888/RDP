@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8fb">
+  <title>云电脑 · 管理后台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳转到内容</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand"><span class="brand-icon" aria-hidden="true"><span></span></span>云电脑</a>
+      <nav aria-label="主导航">
+        <a href="/">控制台</a>
+        <a href="/admin/" aria-current="page">管理后台</a>
+      </nav>
+    </div>
+  </header>
+  <main class="frame" id="main">
+    <div class="intro">
+      <h1>管理后台</h1>
+      <p>配置 GitHub 账号、运行仓库和 Tailscale 授权。</p>
+    </div>
+    <p id="alert" class="notice error" role="alert"></p>
+    <p id="notice" class="notice" role="status"></p>
+    <div id="content"><p>正在载入…</p></div>
+  </main>
+</body>
+</html>
