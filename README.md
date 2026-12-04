@@ -1,4 +1,4 @@
-# 云电脑控制台
+# RDP
 
 Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actions 启动 Windows runner，Tailscale 提供远程桌面网络。
 
@@ -8,13 +8,13 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
 部署不需要命令行、Cloudflare API Token、手填环境变量或 SQL。唯一需要在 Cloudflare 配置的应用资源是一个 D1 绑定。GitHub Token 与 Tailscale 密钥在部署后的 `/admin/` 配置。
 
-**区分两个仓库：**Cloudflare 连接的是本项目的**控制台源码仓库**；在 `/admin/` 添加或创建的是**工作流运行仓库**。两者可以用不同的 GitHub 账号，但不要把原有 Actions 仓库选作 Pages 的源码仓库。
+**区分两个仓库：**Cloudflare 连接的是公开的 **RDP 源码仓库**；在 `/admin/` 添加或创建的是**私有工作流运行仓库**。两者可以用不同的 GitHub 账号，但不要把原有 Actions 仓库选作 Pages 的源码仓库。
 
 ### 1. 创建 D1 数据库
 
 1. 登录 [Cloudflare 仪表盘](https://dash.cloudflare.com/)，选定将部署 Pages 的 Cloudflare 账号。
 2. 进入 **D1 SQL Database**（D1 SQL 数据库，可用仪表盘搜索查找），点击 **Create database**。
-3. 输入数据库名，例如 `windows-console-db`，确认创建。数据库名可自行决定；第 3 步中的绑定名必须是 `DB`。
+3. 输入数据库名，例如 `rdp-db`，确认创建。数据库名可自行决定；绑定名必须是 `DB`。
 4. 新数据库保持空白。首次访问网站首页时，Pages Functions 会自动建表。
 
 参考：[Cloudflare D1 入门](https://developers.cloudflare.com/d1/get-started/)。
@@ -27,7 +27,7 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
    | 仪表盘字段 | 填写值 |
    | --- | --- |
-   | Project name（项目名） | 例如 `windows-console`。如果名称已被占用，换一个即可 |
+   | Project name（项目名） | `rdp`。如果名称已被占用，换一个即可 |
    | Production branch（生产分支） | `main` |
    | Framework preset（框架预设） | `None`（无） |
    | Build command（构建命令） | `npm run build` |
@@ -42,7 +42,7 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 ### 3. 绑定 D1 并重新部署
 
 1. 返回 **Workers & Pages**，打开刚创建的 Pages 项目，进入 **Settings → Bindings**，选择 **Production**（生产环境）。
-2. 点击 **Add**，选择 **D1 database**。将 **Variable name** 填为大写 `DB`，数据库选择 `windows-console-db`（或第 1 步选择的名称），保存。这里是 **Bindings**，不是 **Variables and Secrets**。
+2. 点击 **Add**，选择 **D1 database**。将 **Variable name** 填为大写 `DB`，数据库选择 `rdp-db`（或第 1 步选择的名称），保存。这里是 **Bindings**，不是 **Variables and Secrets**。
 3. 切到 **Deployments**，对最新的生产部署选择 **Retry deployment**，等待新部署成功。也可以向 `main` 推送新提交，触发新的生产部署。仅保存绑定不会更新已存在的部署。
 4. 预览分支如果要使用 D1，请在 **Preview** 环境单独绑定另一个测试数据库，不要让预览和生产共用账号与凭据。
 
@@ -74,7 +74,7 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 
 | 现象 | 要检查的地方 |
 | --- | --- |
-| Cloudflare 列表找不到源码仓库 | 确认 GitHub 应用已授权该私有仓库，且源码已经推送到 `main`；如果仓库属于组织，确认组织允许安装。 |
+| Cloudflare 列表找不到源码仓库 | 确认 GitHub 应用能访问 RDP 源码仓库，且源码已经推送到 `main`；如果仓库属于组织，确认组织允许安装。 |
 | 构建找不到 `runner-template.generated.js` | 检查构建命令是否为 `npm run build`，项目根是否包含 `package.json` 和 `functions/`。生成文件不需要提交。 |
 | 首页提示请绑定 `DB` 或返回 `503` | 检查 D1 绑定名称、Production 环境和数据库是否正确，保存后重新部署，再访问生产地址。 |
 | 绑定数据库后看起来像新安装 | 检查是否访问了预览地址，或是否换成了另一个 D1。不要删除旧库来排查。 |
