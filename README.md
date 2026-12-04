@@ -80,7 +80,9 @@ Cloudflare Pages 托管控制台，D1 保存设置和运行状态，GitHub Actio
 | 绑定数据库后看起来像新安装 | 检查是否访问了预览地址，或是否换成了另一个 D1。不要删除旧库来排查。 |
 | GitHub 返回 `403` 或 `404` | 确认 Token 未过期、能访问目标私有仓库，有提交工作流和管理 Actions 的所需权限。组织账号还要检查 SSO 和仓库规则。 |
 | 添加 GitHub 账号提示 Cloudflare 无法连接 GitHub API | 先不重复提交 Token。检查 Pages 是否能向 GitHub API 发起 HTTPS 请求，稍后重试；确认 Cloudflare WAF、Zero Trust、出站代理规则没有拦截请求。页面只显示失败阶段、错误类型和编号，不会显示 Token。 |
-| 添加 GitHub 账号返回 `502` | 网页会显示安全的错误详情。`github_profile` 表示 GitHub API 验证阶段；GitHub 的 `401` 表示 Token 无效、过期或尚未启用，`403` 表示权限、SSO 或访问策略问题。 |
+| 添加 GitHub 账号返回 `401` | 重新确认 Token 属于 GitHub.com，已在 GitHub Token 页面创建并启用，未过期，而且粘贴完整。不得在聊天中发送 Token。 |
+| 添加 GitHub 账号返回 `403` | 检查 Token 权限、组织 SSO 和组织的访问策略。 |
+| 添加 GitHub 账号返回 `502` | 网页会显示安全的错误详情。`github_profile` 表示 GitHub API 验证阶段。 |
 | 添加账号提示无法写入 D1 | 检查 Pages 项目 **Settings → Bindings → Production** 的 `DB` 是否为有效 D1 数据库，然后重新部署。 |
 | 已配置仓库没有出现在首页 | 确认仓库状态显示「工作流已配置」，且首页和后台使用同一个生产 HTTPS 域名。更换域名后，在新域名的后台重新保存仓库。 |
 | 回传状态没有更新 | 确认正在使用工作流记录里的同一个 HTTPS 域名，且 `/api/runner/…` 不会被登录页、验证码或跳转规则拦截。 |

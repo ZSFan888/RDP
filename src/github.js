@@ -10,28 +10,57 @@ export class GitHubError extends Error {
   }
 }
 
+function connectionError(error) {
+  const code = error?.cause?.code ?? error?.code;
+  if (error?.name === 'TimeoutError' || code === 'ETIMEDOUT') return '连接超时';
+  if (code === 'ECONNREFUSED') return '连接被拒绝';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'DNS 查询失败';
+  if (code === 'ECONNRESET') return '连接被重置';
+  if (error?.name === 'AbortError') return '请求已中断';
+  return '网络请求失败';
+}
+
 export async function github(token, path, method = 'GET', body) {
   let response;
-  try {
-    response = await fetch(`https://api.github.com${path}`, {
-      method, redirect: 'error', signal: AbortSignal.timeout(20000),
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2026-03-10',
-        'User-Agent': 'rdp-console',
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
-      },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
-  } catch (error) {
-    const code = error?.cause?.code ?? error?.code;
-    console.error('GitHub API request failed', error?.name ?? 'Error', code ?? 'no_error_code');
-    const reason = error?.name === 'TimeoutError' ? '连接超时' : '连接被拒绝';
-    throw new GitHubError(502, `Cloudflare 无法连接 GitHub API（${reason}${code ? ` · ${code}` : ''}）`);
+  const readOnly = method === 'GET';
+  for (let attempt = 0; attempt < (readOnly ? 3 : 1); attempt++) {
+    try {
+      response = await fetch(`https://api.github.com${path}`, {
+        method, redirect: 'error', signal: AbortSignal.timeout(12000),
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2026-03-10',
+          'User-Agent': 'rdp-console',
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+    } catch (error) {
+      const code = error?.cause?.code ?? error?.code ?? null;
+      if (readOnly && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 200 * (attempt + 1)));
+        continue;
+      }
+      const reason = connectionError(error);
+      const type = error?.name ?? 'Error';
+      const causeType = error?.cause?.name;
+      console.error('GitHub API request failed', type, causeType ?? 'no_cause_type', reason, code ?? 'no_error_code');
+      throw new GitHubError(502, `GitHub API 请求失败（${reason}；${type}${causeType ? ` → ${causeType}` : ''}${code ? ` · ${code}` : ''}）。请稍后重试。`);
+    }
+
+    if (readOnly && attempt < 2 && (response.status === 429 || response.status >= 500)) {
+      await response.body?.cancel();
+      await new Promise(resolve => setTimeout(resolve, 200 * (attempt + 1)));
+      continue;
+    }
+    break;
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      throw new GitHubError(401, 'Token 无效、过期、尚未生效，或访问了错误的 GitHub API 地址。请在 GitHub 创建的 Token 设置中启用它后重试。');
+    }
     throw new GitHubError(response.status, typeof payload.message === 'string' ? payload.message.slice(0, 240) : '请求失败');
   }
   return response.status === 204 || response.status === 202 ? null : response.json();
