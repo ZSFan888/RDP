@@ -26,7 +26,7 @@ export async function github(token, path, method = 'GET', body) {
   for (let attempt = 0; attempt < (readOnly ? 3 : 1); attempt++) {
     try {
       response = await fetch(`https://api.github.com${path}`, {
-        method, redirect: 'error', signal: AbortSignal.timeout(12000),
+        method, redirect: 'manual', signal: AbortSignal.timeout(12000),
         headers: {
           'Authorization': `Bearer ${token}`,
           'Accept': 'application/vnd.github+json',
@@ -55,6 +55,9 @@ export async function github(token, path, method = 'GET', body) {
       continue;
     }
     break;
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new GitHubError(502, 'GitHub API 返回重定向。请确认仓库所有者和名称仍然有效。');
   }
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
@@ -110,7 +113,7 @@ let jwksExpiry = 0;
 
 async function getKey(keyId) {
   if (!jwks || Date.now() > jwksExpiry) {
-    const result = await fetch(`${issuer}/.well-known/jwks`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const result = await fetch(`${issuer}/.well-known/jwks`, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
     if (!result.ok) throw new Error('OIDC signing keys unavailable');
     jwks = (await result.json()).keys;
     jwksExpiry = Date.now() + 5 * 60_000;
